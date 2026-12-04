@@ -12,7 +12,7 @@ license-files = ["LICENSE"]
 authors = [{name = "Tidy Byte Tools"}]
 requires-python = ">=3.10"
 dependencies = [
-  "mcp>=1.10,<2",
+  "mcp>=1.10,<3",
 ]
 keywords = ["markdown", "chunking", "text-splitter", "rag", "llm", "embeddings", "headings", "jsonl", "cli", "mcp", "mcp-server"]
 classifiers = [
