@@ -4,11 +4,11 @@
 Every chunk keeps its heading path (like ["Guide", "Install", "Windows"]) and the
 first and last line numbers it came from, so you can always find it again.
 This file uses only the Python standard library. The MCP server
-(md_chunk_lite_mcp.py) needs the mcp package.
+(md_chunk_lite_mcp.py) is optional and needs the mcp extra. Token counting can use tiktoken (optional).
 """
 import argparse, json, os, re, sys, unicodedata
 
-__version__ = "1.1.3"
+__version__ = "1.2.0"
 PRO_URL = "https://tidybyte.gumroad.com/l/frlkv"
 PRO_LINE = f"Tip: need PDF, Word or HTML files turned into chunks, or whole folders? doc2md (paid): {PRO_URL}"
 
@@ -347,16 +347,122 @@ def _overlap(prev, nxt, n):
 
 # ---------------------------------------------------------------- public API
 
-def chunk_markdown(text, max_chars=DEFAULT_MAX, overlap_chars=0, source="", prefix_path=False):
-    """Split Markdown text into chunks. Returns a list of dicts (see README for the fields)."""
+# ---------------------------------------------------------------- token counting
+
+_TOKEN_PIECES = re.compile(r"[^\W\d_]+|\d{1,3}|[^\w\s]")
+_ENCODERS = {}
+TOKENIZERS = ("auto", "estimate", "cl100k_base", "o200k_base")
+
+
+def estimate_tokens(text):
+    """A quick token estimate with no dependencies. Words count about 1 token per 6 letters,
+    numbers 1 per 3 digits and every symbol 1, which fits tables and code much better than
+    characters / 4. It is a little on the high side on purpose, so a budget is not overshot."""
+    n = 0
+    for mt in _TOKEN_PIECES.finditer(text):
+        s = mt.group()
+        n += -(-len(s) // 6) if s[0].isalpha() else 1
+    return max(-(-len(text) // 4), -(-n * 125 // 100))
+
+
+def _encoder(name):
+    if name not in _ENCODERS:
+        try:
+            import tiktoken
+            _ENCODERS[name] = tiktoken.get_encoding(name)
+        except Exception as e:  # not installed, or no cached vocabulary and no network
+            _ENCODERS[name] = e
+    return _ENCODERS[name]
+
+
+def make_counter(tokenizer="auto"):
+    """Return a function text -> token count. tokenizer: auto, estimate, cl100k_base, o200k_base, or your own function."""
+    if callable(tokenizer):
+        return tokenizer
+    if tokenizer not in TOKENIZERS:
+        raise ValueError("tokenizer must be one of " + ", ".join(TOKENIZERS) + ", or a function")
+    if tokenizer == "estimate":
+        return estimate_tokens
+    enc = _encoder("cl100k_base" if tokenizer == "auto" else tokenizer)
+    if isinstance(enc, Exception):
+        if tokenizer == "auto":
+            return estimate_tokens
+        raise ValueError(f'tokenizer "{tokenizer}" needs tiktoken: pip install "md-chunk-lite[tokens]"') from None
+    return lambda t: len(enc.encode(t, disallowed_special=()))
+
+
+def count_tokens(text, tokenizer="auto"):
+    return make_counter(tokenizer)(text)
+
+
+def _first_line(units):
+    return next((u[0] for u in units if u[0] is not None), None)
+
+
+def _last_line(units):
+    return next((u[0] for u in reversed(units) if u[0] is not None), None)
+
+
+def _can_join(a, b, secs, lines):
+    """Two neighbour pieces may be merged when neither edge is a repeated fence or table header,
+    both edges are whole lines, and they sit under the same parent heading."""
+    if not a["units"] or not b["units"]:
+        return False
+    ua, ub = a["units"][-1], b["units"][0]
+    if ua[2] != "line" or ub[2] != "line" or ua[0] is None or ub[0] is None or ub[0] <= ua[0]:
+        return False
+    if a["si"] != b["si"]:
+        sa, sb = secs[a["si"]], secs[b["si"]]
+        parent = sa["path"][:-1]
+        if sb["path"][:len(parent)] != parent:
+            return False
+    return True
+
+
+def _join_pieces(a, b, lines):
+    gap = [(i + 1, lines[i], "line") for i in range(a["units"][-1][0], b["units"][0][0] - 1)]
+    return {"si": a["si"], "prefix": a["prefix"], "units": a["units"] + gap + b["units"],
+            "merged": a["merged"] + [b["si"]] if b["si"] != a["si"] else a["merged"]}
+
+
+# ---------------------------------------------------------------- public API (chunking)
+
+def chunk_markdown(text, max_chars=None, overlap_chars=0, source="", prefix_path=False,
+                   max_tokens=None, min_tokens=None, tokenizer="auto"):
+    """Split Markdown text into chunks. Returns a list of dicts (see README for the fields).
+
+    max_tokens: biggest chunk size in tokens. It is enforced: tables are split by rows with the header
+    repeated, code is split at line ends with the fence reopened, long lines are cut. When it is set,
+    each chunk also gets a "tokens" count and max_chars only matters if you set it yourself.
+    min_tokens: merge pieces smaller than this into a neighbour under the same parent heading (as long as
+    the result still fits max_tokens). Default with max_tokens is 100, or a quarter of it if that is smaller.
+    tokenizer: "auto" (tiktoken cl100k_base if installed, else a built-in estimate), "estimate",
+    "cl100k_base", "o200k_base", or your own function text -> number.
+    """
+    if max_tokens is not None and (not isinstance(max_tokens, int) or max_tokens < 16):
+        raise ValueError("max_tokens must be a whole number, 16 or more")
+    if min_tokens is not None and (not isinstance(min_tokens, int) or min_tokens < 0 or (max_tokens and min_tokens >= max_tokens)):
+        raise ValueError("min_tokens must be a whole number, 0 or more, and smaller than max_tokens")
+    if min_tokens is not None and max_tokens is None:
+        raise ValueError("min_tokens needs max_tokens")
+    if max_chars is None:
+        max_chars = DEFAULT_MAX if max_tokens is None else max(200, max_tokens * 8)
     if not isinstance(max_chars, int) or max_chars < 200:
         raise ValueError("max_chars must be a whole number, 200 or more")
     if not isinstance(overlap_chars, int) or overlap_chars < 0 or overlap_chars > max_chars // 2:
         raise ValueError("overlap_chars must be between 0 and half of max_chars")
+    count = make_counter(tokenizer) if max_tokens else None
+    if max_tokens and min_tokens is None:
+        min_tokens = min(100, max_tokens // 4)
     lines, secs, fence = sections(text)
-    chunks = []
     name = os.path.basename(source) if source else "text"
-    for sec in secs:
+
+    def with_overlap(parts, k):
+        units = parts[k]
+        return _overlap(parts[k - 1], units, overlap_chars) + units if k else units
+
+    pieces = []
+    for si, sec in enumerate(secs):
         prefix = (" > ".join(sec["path"]) + "\n\n") if (prefix_path and sec["path"]) else ""
         room = max_chars - len(prefix)
         whole = _trim([(i + 1, lines[i], "line") for i in range(sec["start"], sec["end"])])
@@ -367,17 +473,63 @@ def chunk_markdown(text, max_chars=DEFAULT_MAX, overlap_chars=0, source="", pref
         if room < MIN_ROOM:
             raise ValueError("max_chars is too small for this heading path; make it bigger")
         parts = _section_parts(lines, sec, fence, room)
-        for k, units in enumerate(parts):
-            if k:
-                units = _overlap(parts[k - 1], units, overlap_chars) + units
-            nums = [u[0] for u in units if u[0] is not None]
-            body = prefix + _join(units)
-            chunks.append({
-                "id": "", "source": source, "index": 0,
-                "heading_path": list(sec["path"]), "heading_level": sec["level"],
-                "anchor": sec["anchor"], "start_line": min(nums), "end_line": max(nums),
-                "part": k + 1, "parts": len(parts), "chars": len(body), "text": body,
-            })
+        if max_tokens:
+            for _ in range(24):
+                worst = max(count(prefix + _join(with_overlap(parts, k))) for k in range(len(parts)))
+                if worst <= max_tokens or room <= MIN_ROOM:
+                    break
+                room = max(MIN_ROOM, min(room - 1, int(room * max_tokens / worst * 0.95)))
+                parts = _section_parts(lines, sec, fence, room)
+        pieces.extend({"si": si, "prefix": prefix, "units": u, "merged": []} for u in parts)
+
+    if max_tokens and min_tokens:
+        spare = count("x " * (overlap_chars // 3)) if overlap_chars else 0
+        size = lambda p: count(p["prefix"] + _join(p["units"]))
+        i = 0
+        while i < len(pieces):
+            cur = pieces[i]
+            if size(cur) >= min_tokens:
+                i += 1
+                continue
+            if i + 1 < len(pieces) and _can_join(cur, pieces[i + 1], secs, lines):
+                cand = _join_pieces(cur, pieces[i + 1], lines)
+                if size(cand) + spare <= max_tokens:
+                    pieces[i:i + 2] = [cand]
+                    continue
+            if i and _can_join(pieces[i - 1], cur, secs, lines):
+                cand = _join_pieces(pieces[i - 1], cur, lines)
+                if size(cand) + spare <= max_tokens:
+                    pieces[i - 1:i + 1] = [cand]
+                    continue
+            i += 1
+
+    chunks = []
+    per_sec = {}
+    for p in pieces:
+        per_sec[p["si"]] = per_sec.get(p["si"], 0) + 1
+    seen = {}
+    prev = None
+    for p in pieces:
+        sec = secs[p["si"]]
+        k = seen.get(p["si"], 0)
+        seen[p["si"]] = k + 1
+        units = p["units"]
+        if prev is not None and prev["si"] == p["si"] and not p["merged"] and not prev["merged"]:
+            units = _overlap(prev["units"], units, overlap_chars) + units
+        prev = p
+        nums = [u[0] for u in units if u[0] is not None]
+        body = p["prefix"] + _join(units)
+        chunk = {
+            "id": "", "source": source, "index": 0,
+            "heading_path": list(sec["path"]), "heading_level": sec["level"],
+            "anchor": sec["anchor"], "start_line": min(nums), "end_line": max(nums),
+            "part": k + 1, "parts": per_sec[p["si"]], "chars": len(body), "text": body,
+        }
+        if p["merged"]:
+            chunk["merged_anchors"] = [secs[s]["anchor"] for s in dict.fromkeys(p["merged"])]
+        if max_tokens:
+            chunk["tokens"] = count(body)
+        chunks.append(chunk)
     for n, c in enumerate(chunks, 1):
         c["index"] = n
         c["id"] = f"{name}#{n}"
@@ -434,8 +586,9 @@ def read_text(path, max_bytes=None):
         raise ValueError(f"{path} is not UTF-8 text") from None
 
 
-def chunk_file(path, max_chars=DEFAULT_MAX, overlap_chars=0, prefix_path=False):
-    return chunk_markdown(read_text(path), max_chars, overlap_chars, source=path, prefix_path=prefix_path)
+def chunk_file(path, max_chars=None, overlap_chars=0, prefix_path=False, max_tokens=None, min_tokens=None, tokenizer="auto"):
+    return chunk_markdown(read_text(path), max_chars, overlap_chars, source=path, prefix_path=prefix_path,
+                          max_tokens=max_tokens, min_tokens=min_tokens, tokenizer=tokenizer)
 
 
 def to_jsonl(chunks):
@@ -449,14 +602,22 @@ def default_output(path):
 
 # ---------------------------------------------------------------- command line
 
+MCP_HELP = 'The MCP server needs the optional "mcp" package. Install it with:  pip install "md-chunk-lite[mcp]"'
+
+
 def run_mcp():
     try:
         import md_chunk_lite_mcp
     except ImportError as e:
-        print(f"error: the MCP server needs the mcp package ({e}). Run: pip install md-chunk-lite", file=sys.stderr)
+        print(f"error: {MCP_HELP}\n({e})", file=sys.stderr)
         return 1
     md_chunk_lite_mcp.main()
     return 0
+
+
+def mcp_main():
+    """Entry point for the md-chunk-lite-mcp command: a friendly message if the mcp extra is missing."""
+    return run_mcp()
 
 
 def main(argv=None):
@@ -470,7 +631,10 @@ def main(argv=None):
         epilog=PRO_LINE)
     p.add_argument("files", nargs="+", help="Markdown files, or - to read from stdin")
     p.add_argument("-o", "--output", help="where to save the JSONL (default: NAME.chunks.jsonl next to each file; - prints it)")
-    p.add_argument("--max-chars", type=int, default=DEFAULT_MAX, help=f"biggest chunk size in characters (default {DEFAULT_MAX})")
+    p.add_argument("--max-chars", type=int, default=None, help=f"biggest chunk size in characters (default {DEFAULT_MAX}, or no limit of its own when --max-tokens is set)")
+    p.add_argument("--max-tokens", type=int, default=None, help="biggest chunk size in tokens, enforced (tables split by rows with the header repeated, code split at line ends with the fence reopened)")
+    p.add_argument("--min-tokens", type=int, default=None, help="merge pieces smaller than this into a neighbour under the same parent heading (default with --max-tokens: 100)")
+    p.add_argument("--tokenizer", default="auto", help="how tokens are counted: auto (tiktoken if installed, else an estimate), estimate, cl100k_base or o200k_base")
     p.add_argument("--overlap-chars", type=int, default=0, help="repeat this many characters from the end of one part at the start of the next, when a section is split (default 0)")
     p.add_argument("--prefix-path", action="store_true", help='start each chunk text with its heading path, like "Guide > Install"')
     p.add_argument("--outline", action="store_true", help="just list the headings with line numbers")
@@ -487,7 +651,7 @@ def main(argv=None):
             if a.outline:
                 results.append((f, outline(text)))
             else:
-                results.append((f, chunk_markdown(text, a.max_chars, a.overlap_chars, src, a.prefix_path)))
+                results.append((f, chunk_markdown(text, a.max_chars, a.overlap_chars, src, a.prefix_path, a.max_tokens, a.min_tokens, a.tokenizer)))
     except (OSError, ValueError) as e:
         if a.json:
             print(json.dumps({"ok": False, "error": str(e)}))

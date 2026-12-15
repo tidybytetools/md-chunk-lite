@@ -37,6 +37,7 @@ def chunk_markdown(
     path: Path = "",
     text: Text = "",
     max_chars: MaxChars = lite.DEFAULT_MAX,
+    max_tokens: Annotated[int, Field(ge=0, description="Biggest chunk size in tokens, enforced (tables split by rows with the header repeated, code split at line ends with the fence reopened). 0 (default) means only max_chars applies. When you set it, leave max_chars alone.")] = 0,
     overlap_chars: Overlap = 0,
     prefix_path: Prefix = False,
     start: Annotated[int, Field(ge=1, description="First chunk number to return (1 = the first). Use next_start from the last call to get more.")] = 1,
@@ -60,7 +61,7 @@ def chunk_markdown(
     is null when there are no more chunks.
     """
     body, src = _load(path, text)
-    chunks = lite.chunk_markdown(body, max_chars, overlap_chars, src, prefix_path)
+    chunks = lite.chunk_markdown(body, None if (max_tokens and max_chars == lite.DEFAULT_MAX) else max_chars, overlap_chars, src, prefix_path, max_tokens or None)
     page = chunks[start - 1:start - 1 + limit]
     nxt = start + len(page)
     return {"source": src, "total": len(chunks), "start": start, "chunks": page,

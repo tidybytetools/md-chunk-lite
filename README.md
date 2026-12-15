@@ -14,7 +14,7 @@
 
 **One-line install:** `pipx install md-chunk-lite` (or `pip install md-chunk-lite`). Hosted runs are pay per use on Apify. Apify's free plan includes monthly credit, enough to try it.
 
-**Install in Claude Code:** `claude mcp add md-chunk-lite -- uvx md-chunk-lite mcp`  
+**Install in Claude Code:** `claude mcp add md-chunk-lite -- uvx --from "md-chunk-lite[mcp]" md-chunk-lite-mcp`  
 **Use it when you ask:** "Split this Markdown file into chunks by heading."
 
 [![Tests](https://github.com/tidybytetools/md-chunk-lite/actions/workflows/tests.yml/badge.svg)](https://github.com/tidybytetools/md-chunk-lite/actions/workflows/tests.yml)
@@ -83,6 +83,12 @@ Also searched as: ES: dividir Markdown en chunks para RAG / PT: dividir Markdown
 
 ```
 pip install md-chunk-lite
+```
+
+The basic install is small. The MCP server for your AI app is optional and needs the `mcp` extra, which pulls in a bigger package:
+
+```
+pip install "md-chunk-lite[mcp]"
 ```
 
 Or use pipx, which keeps it in its own space:
@@ -166,6 +172,9 @@ Options:
 
 - `--max-chars N`: biggest chunk, in characters (default 1500, smallest 200). About 4 characters make 1 token in English.
 - `--overlap-chars N`: when a section is split, start each part with up to N characters from the end of the part before it (default 0). It is never added inside a code block or table, and never between two different sections.
+- `--max-tokens N`: biggest chunk, in tokens. This one is enforced. A table that is too big is split by rows and the header row is repeated in every piece. Code that is too big is split at line ends and the fence is reopened with its language. Chunks also get a `tokens` count. When you use it, `--max-chars` only matters if you set it too.
+- `--min-tokens N`: merge pieces smaller than this into a neighbour under the same parent heading, as long as the result still fits `--max-tokens`. The default with `--max-tokens` is 100 (or a quarter of it, if that is smaller). Merged chunks keep the first heading path and list the other headings in `merged_anchors`.
+- `--tokenizer`: how tokens are counted. `auto` (default) uses tiktoken if it is installed and a built-in estimate if not. `estimate`, `cl100k_base` and `o200k_base` are also allowed. For exact counts install it with `pip install "md-chunk-lite[tokens]"`. The estimate has no dependencies and errs a little on the high side, so the budget is not overshot.
 - `--prefix-path`: start each chunk's text with its heading path, like `Garden Guide > Planting > Tomatoes`. This often helps search. It counts toward `--max-chars`.
 - `--json`: print one JSON object for scripts and AI agents instead of saving a file.
 
@@ -194,12 +203,12 @@ Pick what fits you. If you already use LangChain, its `MarkdownHeaderTextSplitte
 
 ## Use it from Claude Desktop or Cursor (MCP)
 
-There is a small free MCP server built in. It needs [uv](https://docs.astral.sh/uv/).
+There is a small free MCP server (it needs the `mcp` extra: `pip install "md-chunk-lite[mcp]"`, or just use the `uvx` command below). It needs [uv](https://docs.astral.sh/uv/).
 
 Run it by hand to check it starts (it waits quietly for an app to talk to it):
 
 ```
-uvx md-chunk-lite mcp
+uvx --from "md-chunk-lite[mcp]" md-chunk-lite-mcp
 ```
 
 Claude Desktop (`claude_desktop_config.json`) or Cursor (`~/.cursor/mcp.json`):
@@ -209,13 +218,13 @@ Claude Desktop (`claude_desktop_config.json`) or Cursor (`~/.cursor/mcp.json`):
   "mcpServers": {
     "md-chunk-lite": {
       "command": "uvx",
-      "args": ["md-chunk-lite", "mcp"]
+      "args": ["--from", "md-chunk-lite[mcp]", "md-chunk-lite-mcp"]
     }
   }
 }
 ```
 
-`uvx --from md-chunk-lite md-chunk-lite-mcp` starts the same server.
+`uvx --from "md-chunk-lite[mcp]" md-chunk-lite-mcp` starts the same server.
 
 Tools (each one takes a file `path` or Markdown `text`):
 
@@ -284,7 +293,7 @@ The run page also gets a short report: chunks per file, and a list of every sect
 
 - **Use when:** you have a Markdown or text file (docs, notes, a README) and need chunks with heading paths and line numbers for search, embeddings or citing sources. Use `outline_markdown` and `get_section` to read just one part of a long file.
 - **Don't use when:** the file is PDF, Word or HTML (convert it first), or you need token-exact sizes.
-- **Input:** a file path or Markdown text, plus `max_chars` (default 1500), `overlap_chars` (default 0) and `prefix_path` (default false).
+- **Input:** a file path or Markdown text, plus `max_chars` (default 1500), `max_tokens` (default off), `overlap_chars` (default 0) and `prefix_path` (default false).
 - **Output:** chunks with `id`, `source`, `index`, `heading_path`, `heading_level`, `anchor`, `start_line`, `end_line`, `part`, `parts`, `chars`, `text`.
 - CLI exit code is 0 on success and 1 on error (message on stderr, or `{"ok": false, "error": ...}` with `--json`). See also [`llms.txt`](https://github.com/tidybytetools/md-chunk-lite/blob/main/llms.txt).
 
@@ -294,13 +303,14 @@ The run page also gets a short report: chunks per file, and a list of every sect
 from md_chunk_lite import chunk_file, chunk_markdown, outline, get_section
 
 chunks = chunk_file("guide.md", max_chars=1000)
+chunks = chunk_file("guide.md", max_tokens=512)   # tokens are a hard limit; each chunk has "tokens"
 for c in chunks:
     print(c["heading_path"], c["start_line"], c["end_line"])
 
 install = get_section(open("README.md").read(), heading="Install")
 ```
 
-The chunker file uses only Python's standard library. Installing with pip also adds the `mcp` package for the MCP server.
+The chunker file uses only Python's standard library. The MCP server is optional: add the extra with `pip install "md-chunk-lite[mcp]"`.
 
 ## Tests
 

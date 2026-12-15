@@ -8,7 +8,7 @@
     "source": "github"
   },
   "websiteUrl": "https://tidybytetools.com/tools/markdown-chunker/",
-  "version": "1.1.3",
+  "version": "1.2.0",
   "icons": [
     {
       "src": "https://tidybytetools.com/assets/img/mark-512.png",
@@ -23,7 +23,7 @@
       "registryType": "pypi",
       "registryBaseUrl": "https://pypi.org",
       "identifier": "md-chunk-lite",
-      "version": "1.1.3",
+      "version": "1.2.0",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"
@@ -33,6 +33,13 @@
           "type": "positional",
           "value": "mcp",
           "description": "Starts the MCP server instead of the command-line tool."
+        }
+      ],
+      "runtimeArguments": [
+        {
+          "type": "named",
+          "name": "--with",
+          "value": "mcp>=1.10,<2"
         }
       ]
     }
@@ -68,7 +75,7 @@
         "langchain",
         "vector-database"
       ],
-      "install": "claude mcp add md-chunk-lite -- uvx md-chunk-lite mcp",
+      "install": "claude mcp add md-chunk-lite -- uvx --from \"md-chunk-lite[mcp]\" md-chunk-lite-mcp",
       "use_when": "Split this Markdown file into chunks by heading."
     }
   }
