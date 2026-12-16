@@ -31,6 +31,17 @@ Free tool that splits Markdown into chunks by heading. Every chunk knows its hea
 
 Need it in the cloud with no install? The pay-per-use version is on [Apify](https://apify.com/tidybytetools/markdown-rag-chunker?ref=readme).
 
+## Is this the right tool?
+
+**Use it when** you want to split Markdown by heading, keep each chunk's heading path and line numbers, and run it as a command, in GitHub Actions or as an MCP tool.
+
+**Skip it when:**
+- You need chunks cut by meaning (embeddings). Look at [Chonkie](https://github.com/chonkie-inc/chonkie) or [semchunk](https://github.com/isaacus-dev/semchunk).
+- You already use LangChain or LlamaIndex and want a splitter object inside your code. LangChain's `MarkdownHeaderTextSplitter` fits that.
+- Your files are PDF, Word or HTML. This tool reads Markdown and text only.
+
+**Alternative to:** LangChain `MarkdownHeaderTextSplitter`, Chonkie and semchunk, for the heading-based case. It has no AI or tokenizer parts unless you ask for exact token counts.
+
 ## Example
 
 Input:
@@ -180,7 +191,7 @@ Options:
 
 ## Known limits
 
-- **Sizes are characters, not tokens.** It does not load a tokenizer.
+- **Sizes are in characters unless you ask for tokens.** `--max-tokens` is enforced, with an estimate by default; install the `tokens` extra for exact tiktoken counts.
 - **Markdown and plain text only.** PDF, Word and HTML are not read. The paid doc2md turns those into chunks (with page numbers for PDFs).
 - **No folders.** Give it files (your shell can expand `docs/*.md`). The paid doc2md walks whole folders.
 - **Not a full Markdown parser.** A heading inside an HTML block, or an underlined heading that spans more than one line, may be handled wrong.
