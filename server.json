@@ -1,6 +1,6 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "name": "io.github.tidybytetools/md-chunk-lite",
+  "name": "com.tidybytetools/md-chunk-lite",
   "title": "md-chunk-lite",
   "description": "Free Markdown chunker for RAG. Use it when you ask: Split this Markdown file into chunks by heading.",
   "repository": {
