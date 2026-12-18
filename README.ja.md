@@ -1,4 +1,6 @@
 # md-chunk-lite
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-tidybytetools-md-chunk-lite-6b65db73/badge.svg)](https://www.tensorblock.co/mcp/servers/github-tidybytetools-md-chunk-lite-6b65db73)
+
 
 🌐 [English](README.md) · [日本語](README.ja.md) · [简体中文](README.zh-CN.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md)
 
