@@ -81,6 +81,14 @@ Good for AI search (RAG), embeddings, and docs bots. Plain code, not AI, so the 
 
 Also searched as: ES: dividir Markdown en chunks para RAG / PT: dividir Markdown em chunks / DE: Markdown in Chunks teilen / FR: découper du Markdown / JA: Markdownチャンク分割、RAG
 
+## Benchmark
+
+- md-chunk-lite breaks 0 table pieces and 0 code pieces, and 0.0% of its chunks go over 512 tokens. LangChain breaks 20 table pieces and 10 code pieces.
+
+![Benchmark chart](https://tidybytetools.com/benchmarks/charts/chunk-quality.png)
+
+All numbers, charts, losses and how to rerun it: [tidybytetools.com/benchmarks](https://tidybytetools.com/benchmarks/). Benchmark run: 2026-12-21 17:01 UTC.
+
 ## Links
 
 - **[Website](https://tidybytetools.com/tools/markdown-chunker/?utm_source=github&utm_medium=readme&utm_campaign=md-chunk-lite)** — product page with prices and options
