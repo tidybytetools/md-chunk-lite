@@ -6,6 +6,7 @@ first and last line numbers it came from, so you can always find it again.
 This file uses only the Python standard library. The MCP server
 (md_chunk_lite_mcp.py) is optional and needs the mcp extra. Token counting can use tiktoken (optional).
 """
+from html.parser import HTMLParser
 import argparse, json, os, re, sys, unicodedata
 
 __version__ = "1.2.2"
@@ -52,6 +53,17 @@ def slugify(title):
     return s.replace(" ", "-")
 
 
+class _HeadingTag(HTMLParser):
+    def handle_starttag(self, tag, attrs):
+        self.anchor = dict(attrs).get("id")
+
+
+_HTML_HEADING = re.compile(
+    r"""^ {0,3}(<h([1-6])(?:\s+(?:[^>"']|"[^"]*"|'[^']*')*)?>)([^<]*)</h\2\s*>\s*$""",
+    re.IGNORECASE,
+)
+
+
 def scan(text):
     """Find headings and code fences.
 
@@ -76,6 +88,14 @@ def scan(text):
         m = _FENCE_OPEN.match(line)
         if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
             fence = (m.group(1)[0], len(m.group(1)), i)
+            i += 1
+            continue
+        html = _HTML_HEADING.match(line)
+        if html:
+            tag = _HeadingTag()
+            tag.feed(html[1])
+            headings.append({"level": int(html[2]), "title": html[3].strip(),
+                             "anchor": tag.anchor, "line": i, "size": 1})
             i += 1
             continue
         m = _ATX.match(line)
@@ -114,7 +134,7 @@ def sections(text):
         while stack and stack[-1][0] >= h["level"]:
             stack.pop()
         stack.append((h["level"], h["title"]))
-        base = slugify(h["title"])
+        base = h.get("anchor") or slugify(h["title"])
         count = seen.get(base, 0)
         seen[base] = count + 1
         anchor = base if count == 0 else f"{base}-{count}"

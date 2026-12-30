@@ -44,6 +44,20 @@ class Parsing(unittest.TestCase):
         self.assertIn("# This is not a heading", tom["text"])
         self.assertEqual(tom["parts"], 1)
 
+    def test_standalone_html_headings(self):
+        text = ('# Guide\n\nIntro.\n\n<h2>Setup</h2>\n\nSetup text.\n\n'
+                '```html\n<h2>Not a heading</h2>\n```\n\n## Usage\n\nGo.')
+        _, sections, _ = m.sections(text)
+        self.assertEqual([(s["start"] + 1, s["level"], s["anchor"]) for s in sections],
+                         [(1, 1, "guide"), (5, 2, "setup"), (13, 2, "usage")])
+        self.assertEqual(sections[1]["path"], ["Guide", "Setup"])
+
+    def test_html_id_and_inline_markup(self):
+        text = (' <h3 data-id="other" id="My-ID"> My title </h3>  \n'
+                'Press <b>Go</b>\nUse <h2>inline</h2> text\n<h4>Mismatch</h5>')
+        _, sections, _ = m.sections(text)
+        self.assertEqual([(s["title"], s["anchor"]) for s in sections], [("My title", "My-ID")])
+
     def test_setext_heading(self):
         w = self.by_anchor["watering"]
         self.assertEqual(w["heading_path"], ["Garden Guide", "Watering"])
