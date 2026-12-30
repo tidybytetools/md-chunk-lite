@@ -75,6 +75,47 @@ class Parsing(unittest.TestCase):
         self.assertEqual(cs[1]["heading_path"], ["Title", "Bold and link code"])
         self.assertEqual(cs[1]["anchor"], "bold-and-link-code")
 
+    def test_heading_attribute_ids(self):
+        text = "# Guide {#top}\n\nIntro.\n\n## Install steps {#install}\n\nRun."
+        cs = m.chunk_markdown(text, prefix_path=True)
+        self.assertEqual([c["heading_path"] for c in cs], [["Guide"], ["Guide", "Install steps"]])
+        self.assertEqual([c["anchor"] for c in cs], ["top", "install"])
+        self.assertTrue(cs[0]["text"].startswith("Guide\n\n# Guide {#top}"))
+        self.assertTrue(cs[1]["text"].startswith("Guide > Install steps\n\n## Install steps {#install}"))
+        heads = m.outline(text)
+        self.assertEqual([h["title"] for h in heads], ["Guide", "Install steps"])
+        self.assertEqual([h["anchor"] for h in heads], ["top", "install"])
+        s = m.get_section(text, anchor="#install")
+        self.assertEqual((s["title"], s["heading_path"], s["anchor"]),
+                         ("Install steps", ["Guide", "Install steps"], "install"))
+
+    def test_explicit_anchor_prefers_exact_case(self):
+        text = "# Upper {#API}\n\nFirst.\n\n# Lower {#api}\n\nSecond."
+        self.assertEqual(m.get_section(text, anchor="#API")["title"], "Upper")
+        self.assertEqual(m.get_section(text, anchor="#api")["title"], "Lower")
+        self.assertEqual(m.get_section(text, anchor="#Api")["matches"], 2)
+
+    def test_heading_attributes_only_at_the_end(self):
+        text = (
+            "## No attribute\n\nA\n\n"
+            "## Use `{#code}` here\n\nB\n\n"
+            "## End `{#end}`\n\nC\n\n"
+            "## Keep {#mid} text\n\nD\n\n"
+            "## Plain\n\nE\n\n"
+            "## Plain\n\nF\n\n"
+            "## API {#api:v1.2_rc-3}\n\nG\n\n"
+            "Install {#setext}\n-------\n\nH"
+        )
+        cs = m.chunk_markdown(text)
+        self.assertEqual([c["heading_path"][-1] for c in cs], [
+            "No attribute", "Use {#code} here", "End {#end}", "Keep {#mid} text",
+            "Plain", "Plain", "API", "Install",
+        ])
+        self.assertEqual([c["anchor"] for c in cs], [
+            "no-attribute", "use-code-here", "end-end", "keep-mid-text",
+            "plain", "plain-1", "api:v1.2_rc-3", "setext",
+        ])
+
     def test_windows_line_endings(self):
         cs = m.chunk_markdown("# A\r\n\r\none\r\n\r\n## B\r\n\r\ntwo\r\n")
         self.assertEqual([c["heading_path"] for c in cs], [["A"], ["A", "B"]])

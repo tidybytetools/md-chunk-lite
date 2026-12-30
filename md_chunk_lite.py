@@ -20,6 +20,7 @@ _ATX = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$")
 _SETEXT = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
 _TABLE_SEP = re.compile(r"^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$")
 _NOT_SETEXT_TEXT = re.compile(r"^ {0,3}([-*+>|#]|\d+[.)]\s|```|~~~)")
+_ATTR_ID = re.compile(r"[ \t]*\{#([\w.:-]+)\}[ \t]*$")
 
 
 # ---------------------------------------------------------------- reading the page
@@ -33,16 +34,25 @@ def _front_matter_end(lines):
     return 0
 
 
-def _clean_title(raw):
-    """Heading text without closing #s, link targets, or * and ` marks."""
+def _split_heading(raw):
+    """Clean heading title and explicit {#id} (or None)."""
     t = re.sub(r"[ \t]+#+[ \t]*$", "", " " + raw).strip()
     if re.fullmatch(r"#+", t):
         t = ""
+    m = _ATTR_ID.search(t)
+    hid = m.group(1) if m else None
+    if m:
+        t = t[:m.start()]
     t = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", t)   # [text](url) -> text
     t = re.sub(r"<[^>]+>", "", t)                        # inline html tags
     t = t.replace("`", "").replace("**", "").replace("__", "")
     t = re.sub(r"(?<!\w)[*_]([^*_]+)[*_](?!\w)", r"\1", t)
-    return " ".join(t.split())
+    return " ".join(t.split()), hid
+
+
+def _clean_title(raw):
+    """Heading text without closing #s, trailing {#id}, link targets, or * and ` marks."""
+    return _split_heading(raw)[0]
 
 
 def slugify(title):
@@ -56,7 +66,8 @@ def scan(text):
     """Find headings and code fences.
 
     Returns (lines, body_start, headings, fences). Each heading is a dict with
-    level, title, line (0-based index of its first line) and size (1 or 2 lines).
+    level, title, id (explicit {#id} or None), line (0-based index of its first
+    line) and size (1 or 2 lines).
     fences is a dict {open line index: end index (exclusive)} for each code fence.
     """
     lines = text.splitlines()
@@ -80,7 +91,8 @@ def scan(text):
             continue
         m = _ATX.match(line)
         if m:
-            headings.append({"level": len(m.group(1)), "title": _clean_title(m.group(2) or ""), "line": i, "size": 1})
+            title, hid = _split_heading(m.group(2) or "")
+            headings.append({"level": len(m.group(1)), "title": title, "id": hid, "line": i, "size": 1})
             i += 1
             continue
         if (i + 1 < len(lines) and line.strip() and not _NOT_SETEXT_TEXT.match(line)
@@ -88,7 +100,8 @@ def scan(text):
                 and (i == start or not lines[i - 1].strip() or (headings and headings[-1]["line"] + headings[-1]["size"] == i))
                 and _SETEXT.match(lines[i + 1])):
             level = 1 if lines[i + 1].strip()[0] == "=" else 2
-            headings.append({"level": level, "title": _clean_title(line), "line": i, "size": 2})
+            title, hid = _split_heading(line)
+            headings.append({"level": level, "title": title, "id": hid, "line": i, "size": 2})
             i += 2
             continue
         i += 1
@@ -114,10 +127,10 @@ def sections(text):
         while stack and stack[-1][0] >= h["level"]:
             stack.pop()
         stack.append((h["level"], h["title"]))
-        base = slugify(h["title"])
+        base = h["id"] or slugify(h["title"])
         count = seen.get(base, 0)
         seen[base] = count + 1
-        anchor = base if count == 0 else f"{base}-{count}"
+        anchor = base if count == 0 or h["id"] else f"{base}-{count}"
         end = heads[n + 1]["line"] if n + 1 < len(heads) else len(lines)
         sub_end = len(lines)
         for later in heads[n + 1:]:
@@ -551,11 +564,13 @@ def outline(text):
 
 
 def get_section(text, heading="", anchor="", include_subsections=True):
-    """Return one section by its anchor (exact) or heading title (not case sensitive)."""
+    """Return one section by anchor (exact first) or case-insensitive heading title."""
     lines, secs, _ = sections(text)
     heads = [s for s in secs if s["level"]]
     if anchor:
-        found = [s for s in heads if s["anchor"] == anchor.lstrip("#").lower()]
+        want = anchor.lstrip("#")
+        found = ([s for s in heads if s["anchor"] == want] or
+                 [s for s in heads if s["anchor"].lower() == want.lower()])
     elif heading:
         want = " ".join(_clean_title(heading.lstrip("#").strip()).split()).lower()
         found = [s for s in heads if s["title"].lower() == want]
